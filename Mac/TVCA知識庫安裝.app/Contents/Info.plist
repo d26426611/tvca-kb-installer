@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>zh_TW</string>
+	<key>CFBundleExecutable</key><string>TVCAInstaller</string>
+	<key>CFBundleIdentifier</key><string>org.tvca.kb-installer</string>
+	<key>CFBundleName</key><string>TVCA知識庫安裝</string>
+	<key>CFBundleDisplayName</key><string>TVCA知識庫安裝</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>2.0</string>
+	<key>CFBundleVersion</key><string>20261218.1539</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>LSMinimumSystemVersion</key><string>12.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>NSDesktopFolderUsageDescription</key><string>要在桌面建立「TVCA工作區」資料夾，之後用 Claude 打開它。</string>
+	<key>NSFileProviderDomainUsageDescription</key><string>要在 Google 雲端硬碟裡找到知識庫「tvca公關組」，並複製團隊 skills。</string>
+</dict>
+</plist>

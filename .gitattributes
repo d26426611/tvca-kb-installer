@@ -1,0 +1,3 @@
+# 原樣存放，不做換行轉換：Mac App 的簽章要求檔案一個位元都不能變；
+# Windows 的 .ps1／.bat 已經是 CRLF（.ps1 還有 BOM，Windows PowerShell 5.1 才讀得懂中文）
+* -text
