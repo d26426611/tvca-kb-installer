@@ -2,8 +2,8 @@
 #  TVCA 知識庫工作環境：安裝／重新連接（Windows）
 #  同事雙擊 Start-TVCA-Setup.bat 會打開這個視窗。
 #
-#  這份原始檔是 UTF-8（無 BOM、LF）方便編輯；_維護/打包.sh 放進 zip 時會轉成
-#  「UTF-8 有 BOM＋CRLF」。沒有 BOM 的話 Windows PowerShell 5.1 會用 Big5 讀，中文全變亂碼。
+#  這份檔案必須維持「UTF-8 有 BOM＋CRLF」：沒有 BOM 的話 Windows PowerShell 5.1 會用 Big5 讀，
+#  中文全變亂碼。打包與發布腳本也會再檢查／轉一次。
 #
 #  base    winget 裝 Google 雲端硬碟、Obsidian、VS Code、node、Git、uv；Claude Code、
 #          VS Code 的 Claude 外掛、知識庫連接器（mcpvault）
@@ -45,6 +45,8 @@ function Join-Parts {
 }
 
 if ($Test) {
+  # 用 -File 呼叫時陣列參數會變成一整串字，所以多個根目錄用 | 隔開
+  $TestRoots = @($TestRoots | ForEach-Object { $_ -split '\|' } | Where-Object { $_ })
   $HomeDir = $TestHome
   $AppDataDir = Join-Parts $TestHome 'AppData' 'Roaming'
   $LocalDir = Join-Parts $TestHome 'AppData' 'Local'
