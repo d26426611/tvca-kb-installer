@@ -107,8 +107,18 @@ find_brew() {
   return 1
 }
 
+# App 從 Finder 打開時 PATH 只有 /usr/bin:/bin…，command -v 找不到 npm／Homebrew 裝的 claude，
+# 所以常見位置逐一檢查（官方安裝、舊版 local 安裝、npm 自訂 prefix、Homebrew）
 find_claude() {
-  if [ -x "${HOME}/.local/bin/claude" ]; then printf '%s' "${HOME}/.local/bin/claude"; return 0; fi
+  local c b
+  for c in "${HOME}/.local/bin/claude" "${HOME}/.claude/local/claude" "${HOME}/.npm-global/bin/claude" \
+           /opt/homebrew/bin/claude /usr/local/bin/claude; do
+    if [ -x "${c}" ]; then printf '%s' "${c}"; return 0; fi
+  done
+  if b="$(find_brew)" && [ -x "$(dirname "${b}")/npm" ]; then   # ~/.npmrc 改過 prefix 的
+    c="$("$(dirname "${b}")/npm" prefix -g 2>/dev/null)/bin/claude"
+    if [ -x "${c}" ]; then printf '%s' "${c}"; return 0; fi
+  fi
   command -v claude 2>/dev/null
 }
 
@@ -243,7 +253,13 @@ ASKPASS
     info "Claude Code：已安裝"
   else
     msg "安裝 Claude Code…"
-    curl -fsSL https://claude.ai/install.sh | bash </dev/null || fail "Claude Code 安裝失敗"
+    # 不能寫成 curl … | bash </dev/null：</dev/null 會蓋掉管線，bash 讀到空的，什麼都沒裝就結束
+    local inst
+    inst="$(mktemp -t tvca-claude-install)" || fail "Claude Code 安裝失敗（建不了暫存檔）"
+    curl -fsSL https://claude.ai/install.sh -o "${inst}" || { rm -f "${inst}"; fail "Claude Code 安裝失敗（下載不到安裝程式，請確認網路）"; }
+    bash "${inst}" </dev/null || { rm -f "${inst}"; fail "Claude Code 安裝失敗"; }
+    rm -f "${inst}"
+    [ -n "$(find_claude)" ] || fail "Claude Code 裝完還是找不到：請截圖這個視窗給維護者。"
   fi
   if [ -x "${HOME}/.local/bin/claude" ]; then
     append_once "${HOME}/.zprofile" '.local/bin' 'export PATH="$HOME/.local/bin:$PATH"'
