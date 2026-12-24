@@ -7,7 +7,7 @@
 | 基本軟體 | Google 雲端硬碟、Obsidian、VS Code、Claude Code（裝過的會略過） |
 | 連接知識庫 | 找到「tvca公關組」資料夾，讓 Claude 和 Obsidian 讀得到（每次都會做） |
 | 團隊 skills | 查資料順序、雲端硬碟查找機、會議記錄機器（從知識庫複製最新版） |
-| 會議錄音轉文字 | 要轉會議錄音的人才勾（Mac 下載約 3 GB、Windows 約 1.7 GB） |
+| 會議錄音轉文字 | 要轉會議錄音的人才勾（Mac 下載約 3 GB、Windows 約 1.7 GB）。Windows 一般筆電很慢，建議改用外部服務轉逐字稿 |
 
 第一次約 15–30 分鐘，請接電源、連網路。
 
@@ -30,10 +30,11 @@ git clone https://github.com/d26426611/tvca-kb-installer.git ~/Desktop/TVCA-Setu
 
 **第一次下載**：
 
-1. 先裝 Git：在開始選單搜尋「PowerShell」打開，貼上這行，按 Enter（跳出「是否允許變更」按「是」）：
+1. 先裝 Git：在開始選單搜尋「PowerShell」打開，貼上這行，按 Enter（只裝給自己用，不需要管理員權限）：
    ```
-   winget install --id Git.Git -e
+   winget install --id Git.Git -e --scope user
    ```
+   如果顯示失敗，改貼 `winget install --id Git.Git -e`，跳出「是否允許變更」要按「是」
 2. **關掉 PowerShell 再重新打開**，貼上這行，按 Enter：
    ```
    git clone https://github.com/d26426611/tvca-kb-installer.git "$env:USERPROFILE\Desktop\TVCA-Setup"

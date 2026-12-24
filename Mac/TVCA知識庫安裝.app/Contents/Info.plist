@@ -9,7 +9,7 @@
 	<key>CFBundleDisplayName</key><string>TVCA知識庫安裝</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>2.0</string>
-	<key>CFBundleVersion</key><string>20261222.1435</string>
+	<key>CFBundleVersion</key><string>20261224.1101</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>NSHighResolutionCapable</key><true/>

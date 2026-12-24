@@ -30,6 +30,7 @@ TEST="${TVCA_TEST:-0}"
 VAULT_NAME="tvca公關組"
 SKILLS_DIR_NAME=".團隊skills"
 WORKSPACE="${HOME}/Desktop/TVCA工作區"
+MCP_NAME="obsidian"   # 公會知識庫的連接器名稱；原本有別的 obsidian 連接器且使用者選保留時是 tvca-kb
 MCPVAULT_PKG="@bitbonsai/mcpvault@^0.12.1"
 VSCODE_APP="/Applications/Visual Studio Code.app"
 CODE_CLI="${VSCODE_APP}/Contents/Resources/app/bin/code"
@@ -347,15 +348,70 @@ locate_vault() {
   return 1
 }
 
+# 使用者層的 MCP 連接器現況：none 沒有、ours 安裝包裝的（mcpvault）、其他＝別的連接器（給人看的簡短說明）
+mcp_state() {  # mcp_state 名稱
+  /usr/bin/python3 - "${HOME}/.claude.json" "$1" <<'PY'
+import json, os, sys
+p, name = sys.argv[1:3]
+try:
+    c = json.load(open(p, encoding="utf-8")).get("mcpServers", {}).get(name) if os.path.exists(p) else None
+except ValueError:
+    c = {"command": "（讀不到設定內容）"}
+if not c:
+    print("none")
+else:
+    allv = [str(c.get("command", ""))] + [str(a) for a in c.get("args", [])]
+    if any("mcpvault" in a for a in allv):
+        print("ours")
+    else:  # 只秀程式名和第一個參數：環境變數、後面的參數可能有 API Key
+        txt = " ".join([os.path.basename(allv[0])] + allv[1:2]).strip() or "（看不到內容）"
+        print(txt[:100] + ("…" if len(txt) > 100 else ""))
+PY
+}
+
+# 決定公會知識庫的連接器名稱：原本沒有或是安裝包裝的 → obsidian；原本是別的 → 先問（2026-12 同事回報被直接換掉）
+choose_mcp_name() {
+  local cur ans
+  cur="$(mcp_state obsidian)"
+  if [ "${cur}" = none ] || [ "${cur}" = ours ]; then MCP_NAME="obsidian"; return 0; fi
+  if [ "$(mcp_state tvca-kb)" = ours ]; then
+    MCP_NAME="tvca-kb"; info "保留原本的 obsidian 連接器（之前選過）：${cur}"; return 0
+  fi
+  ans="$(dialog "這台電腦的 Claude 已經有一個叫「obsidian」的連接器：
+${cur}
+
+• 它是舊版 TVCA 安裝包裝的，或已經不用了 → 選「換成公會知識庫」
+• 它連的是你自己另一個 Obsidian 筆記庫（或 Local REST API 版）→ 選「保留」：另外加一個「tvca-kb」連到公會知識庫，兩個都能用" "換成公會知識庫" "保留，另外加一個")"
+  if [ "${ans}" = "換成公會知識庫" ]; then MCP_NAME="obsidian"; return 0; fi
+  MCP_NAME="tvca-kb"; info "保留原本的 obsidian 連接器：${cur}"
+}
+
+# 桌面工作區的說明檔（2026-12 同事回報看不出這個資料夾的用途）
+write_workspace_readme() {
+  cat > "${WORKSPACE}/先看我.txt" <<'TXT'
+這是「TVCA 知識庫安裝」建立的 Claude 工作資料夾。
+
+怎麼用：在 VS Code 選「檔案 → 開啟資料夾」打開這裡，再點右上角的 Claude 圖示開始對話。
+裡面的設定（.claude/settings.json）讓 Claude 可以直接讀寫公會知識庫（tvca公關組），不用一直問權限。
+要交給 Claude 處理的檔案（會議逐字稿、錄音、要整理的資料）也可以先放在這裡。
+
+可以刪嗎：可以，刪了不會壞任何東西；只是在別的資料夾用 Claude 時，讀寫知識庫會多問幾次權限。
+再按一次安裝程式的「開始」會重新建立。
+TXT
+}
+
 connect_everything() {
   step "把 Claude 和 Obsidian 連到知識庫"
   msg "把 Claude 和 Obsidian 連到知識庫…"
   info "知識庫位置：${VAULT}"
 
-  # Claude 的知識庫連接器（全域，任何資料夾開 Claude 都能用）。先移除舊的（含舊版安裝包的 API Key 版本）
-  "${CLAUDE}" mcp remove obsidian -s user >/dev/null 2>&1 || true
-  "${CLAUDE}" mcp add -s user obsidian -- "${NODE}" "${SERVER}" "${VAULT}" >/dev/null \
+  # Claude 的知識庫連接器（全域，任何資料夾開 Claude 都能用）。原本有別的 obsidian 連接器時先問要不要換掉
+  choose_mcp_name
+  "${CLAUDE}" mcp remove tvca-kb -s user >/dev/null 2>&1 || true
+  if [ "${MCP_NAME}" = obsidian ]; then "${CLAUDE}" mcp remove obsidian -s user >/dev/null 2>&1 || true; fi
+  "${CLAUDE}" mcp add -s user "${MCP_NAME}" -- "${NODE}" "${SERVER}" "${VAULT}" >/dev/null \
     || fail "Claude 連接知識庫失敗"
+  info "Claude 的知識庫連接器：${MCP_NAME}"
 
   # 舊版安裝包的 obsidian-vault skill 是別人 vault 的範例，跟公會知識庫規則衝突，移除
   local old="${HOME}/.claude/skills/obsidian-vault"
@@ -372,6 +428,7 @@ connect_everything() {
   fi
 
   mkdir -p "${WORKSPACE}" || fail "沒辦法在桌面建立「TVCA工作區」資料夾（如果剛才跳出要取用「桌面」的視窗，請按允許，再按一次開始）"
+  write_workspace_readme
   /usr/bin/python3 - "${VAULT}" "${WORKSPACE}" "${HOME}" "${reg_obs}" <<'PY' || fail "寫入設定失敗"
 import json, os, sys, time, secrets
 
@@ -416,7 +473,7 @@ PY
 
   # 驗證連接器真的能用（第一次可能還沒授權，不算失敗）
   local status
-  status="$("${CLAUDE}" mcp list 2>&1 | grep -E '^obsidian:' || true)"
+  status="$("${CLAUDE}" mcp list 2>&1 | grep -E "^${MCP_NAME}:" || true)"
   if printf '%s' "${status}" | grep -q "Connected"; then
     info "Claude 連接知識庫：成功"
   else
@@ -429,10 +486,10 @@ PY
 write_claude_md() {
   local lookup=0
   [ -f "${HOME}/.claude/skills/tvca-lookup/SKILL.md" ] && lookup=1
-  /usr/bin/python3 - "${VAULT}" "${HOME}" "${lookup}" <<'PY' || fail "寫入 CLAUDE.md 失敗"
+  /usr/bin/python3 - "${VAULT}" "${HOME}" "${lookup}" "${MCP_NAME}" <<'PY' || fail "寫入 CLAUDE.md 失敗"
 import os, sys
 
-vault, home, lookup = sys.argv[1:4]
+vault, home, lookup, mcp = sys.argv[1:5]
 START = "<!-- TVCA知識庫 開始"
 END = "<!-- TVCA知識庫 結束 -->"
 lines = [
@@ -443,7 +500,8 @@ lines = [
     "- 使用者說「資料庫」「知識庫」「vault」時，指這個 Obsidian vault：",
     "  `" + vault + "`",
     "- 動手前先讀該資料夾裡的 `CLAUDE.md`（工作規則、標記格式），照它做。",
-    "  可以用 obsidian 連接器，也可以直接讀寫這個路徑；不要重新搜尋硬碟",
+    "  可以用 " + mcp + " 連接器" + ("（這台的 obsidian 連接器連的是別的筆記庫，查公會資料不要用它）" if mcp != "obsidian" else "")
+    + "，也可以直接讀寫這個路徑；不要重新搜尋硬碟",
     "- 這個 vault 多人共用（Google 雲端硬碟同步）：不要改 `.obsidian/` 設定資料夾，也不要改 `.團隊skills/`（安裝 App 用的副本）",
     "- vault 的 `CLAUDE.md` 裡指向其他電腦的路徑（例如社群資料同步腳本）",
     "  在這台電腦上不存在；遇到需要它們的步驟就跳過，並告訴使用者",

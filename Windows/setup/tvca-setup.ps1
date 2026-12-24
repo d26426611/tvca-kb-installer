@@ -68,6 +68,7 @@ $script:CloseAfter = $false
 $script:Running = $false
 $script:UI = $null
 $script:Winget = ''
+$script:McpName = 'obsidian'   # 公會知識庫的連接器名稱；原本有別的 obsidian 連接器且使用者選保留時是 tvca-kb
 $script:DownloadLabel = ''
 $script:SkillsResult = ''
 
@@ -324,7 +325,7 @@ function Get-Code { Find-Exe @('code.cmd') @((Join-Parts $LocalDir 'Programs' 'M
 function Get-Node { Find-Exe @('node.exe') @((Join-Parts $env:ProgramFiles 'nodejs' 'node.exe')) }
 function Get-Npm { Find-Exe @('npm.cmd') @((Join-Parts $env:ProgramFiles 'nodejs' 'npm.cmd')) }
 function Get-Uv { Find-Exe @('uv.exe') @((Join-Parts $HomeDir '.local' 'bin' 'uv.exe'), (Join-Parts $LocalDir 'Microsoft' 'WinGet' 'Links' 'uv.exe')) }
-function Get-Git { Find-Exe @('git.exe') @((Join-Parts $env:ProgramFiles 'Git' 'cmd' 'git.exe')) }
+function Get-Git { Find-Exe @('git.exe') @((Join-Parts $env:ProgramFiles 'Git' 'cmd' 'git.exe'), (Join-Parts $LocalDir 'Programs' 'Git' 'cmd' 'git.exe')) }
 function Get-McpServer { Join-Parts $AppDataDir 'npm' 'node_modules' '@bitbonsai' 'mcpvault' 'dist' 'server.js' }
 function Get-ObsidianExe { Find-Exe @() @((Join-Parts $LocalDir 'Programs' 'Obsidian' 'Obsidian.exe'), (Join-Parts $LocalDir 'Obsidian' 'Obsidian.exe'), (Join-Parts $env:ProgramFiles 'Obsidian' 'Obsidian.exe')) }
 function Get-Curl { if ($Test) { return 'curl' } else { return (Join-Parts $env:SystemRoot 'System32' 'curl.exe') } }
@@ -350,10 +351,19 @@ function Add-UserPath([string]$dir) {
 function Test-Winget([string]$id) {
   return ((Invoke-Tool $script:Winget @('list', '--id', $id, '-e', '--accept-source-agreements') -Quiet) -eq 0)
 }
-function Install-Winget([string]$id, [string]$label) {
+# -UserScope：先試「只裝給自己用」（不需要管理員、不會跳「是否允許變更」），不行才改一般安裝
+# （2026-12 同事實測：Git 一般安裝會跳 UAC，沒按到就失敗；--scope user 才成功）
+function Install-Winget([string]$id, [string]$label, [switch]$UserScope) {
   if (Test-Winget $id) { Info ($label + '：已安裝'); return }
+  $args0 = @('install', '--id', $id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements')
+  if ($UserScope) {
+    Msg ('安裝 ' + $label + '…')
+    $rc = Invoke-Tool $script:Winget ($args0 + @('--scope', 'user'))
+    if ($rc -eq 0 -or $rc -eq -1978335189 -or $rc -eq -1978335135) { Update-PathEnv; return }
+    Info ('（只裝給自己用沒成功，代碼 ' + $rc + '，改成一般安裝）')
+  }
   Msg ('安裝 ' + $label + '…（跳出「是否允許變更」請按「是」）')
-  $rc = Invoke-Tool $script:Winget @('install', '--id', $id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements')
+  $rc = Invoke-Tool $script:Winget $args0
   # -1978335189：沒有可用的更新；-1978335135：已經裝過
   if ($rc -ne 0 -and $rc -ne -1978335189 -and $rc -ne -1978335135) { Fail ($label + ' 安裝失敗（winget 代碼 ' + $rc + '）。可以再按一次「開始」重試。') }
   Update-PathEnv
@@ -369,7 +379,7 @@ function Install-Base {
   Install-Winget 'Obsidian.Obsidian' 'Obsidian'
   Install-Winget 'Microsoft.VisualStudioCode' 'VS Code'
   Install-Winget 'OpenJS.NodeJS.LTS' 'node'
-  Install-Winget 'Git.Git' 'Git（Claude Code 需要）'
+  Install-Winget 'Git.Git' 'Git（Claude Code 需要）' -UserScope
   Install-Winget 'astral-sh.uv' 'uv'
 
   if (Get-Claude) {
@@ -538,6 +548,63 @@ function Close-Obsidian {
   return $false
 }
 
+# 使用者層的 MCP 連接器現況：'none' 沒有、'ours' 安裝包裝的（mcpvault）、其他＝別的連接器（給人看的簡短說明）
+function Get-UserMcp([string]$claude, [string]$name) {
+  $p = Join-Parts $HomeDir '.claude.json'
+  $d = Read-Json $p
+  $txt = ''
+  if ($d) {
+    if (-not $d.PSObject.Properties['mcpServers'] -or -not $d.mcpServers.PSObject.Properties[$name]) { return 'none' }
+    $c = $d.mcpServers.$name
+    $all = @([string]$c.command) + @(@($c.args) | ForEach-Object { [string]$_ })
+    if (($all -join ' ') -match 'mcpvault') { return 'ours' }
+    # 只秀程式名和第一個參數：環境變數、後面的參數可能有 API Key
+    $txt = ([IO.Path]::GetFileName([string]$c.command) + ' ' + (@(@($c.args) | Select-Object -First 1) -join '')).Trim()
+  } else {
+    if ((Get-Size $p) -eq 0 -or -not $claude) { return 'none' }
+    # 設定檔太大，PowerShell 5.1 的 JSON 讀不動：改問 claude
+    $o = [string](Invoke-Capture $claude @('mcp', 'get', $name))
+    if (-not $o.Trim() -or $o -match 'No MCP server') { return 'none' }
+    if ($o -match 'mcpvault') { return 'ours' }
+    $txt = ((($o -split "`n") | Where-Object { $_ -match '^\s*Command:' } | ForEach-Object { $_.Trim() }) -join ' ')
+  }
+  if (-not $txt) { $txt = '（看不到內容）' }
+  if ($txt.Length -gt 100) { $txt = $txt.Substring(0, 100) + '…' }
+  return $txt
+}
+
+# 決定公會知識庫的連接器名稱：原本沒有或是安裝包裝的 → obsidian；原本是別的 → 先問（2026-12 同事回報被直接換掉）
+function Get-McpName([string]$claude) {
+  $cur = Get-UserMcp $claude 'obsidian'
+  if ($cur -eq 'none' -or $cur -eq 'ours') { return 'obsidian' }
+  if ((Get-UserMcp $claude 'tvca-kb') -eq 'ours') {
+    Info ('保留原本的 obsidian 連接器（之前選過）：' + $cur)
+    return 'tvca-kb'
+  }
+  $m = '這台電腦的 Claude 已經有一個叫「obsidian」的連接器：' + "`n" + $cur + "`n`n" +
+       '• 它是舊版 TVCA 安裝包裝的，或已經不用了 → 選「換成公會知識庫」' + "`n" +
+       '• 它連的是你自己另一個 Obsidian 筆記庫（或 Local REST API 版）→ 選「保留」：另外加一個「tvca-kb」連到公會知識庫，兩個都能用'
+  $ans = Ask-Buttons $m @('換成公會知識庫', '保留，另外加一個')
+  if ($ans -eq '換成公會知識庫') { return 'obsidian' }
+  Info ('保留原本的 obsidian 連接器：' + $cur)
+  return 'tvca-kb'
+}
+
+# 桌面工作區的說明檔（2026-12 同事回報看不出這個資料夾的用途）
+function Write-WorkspaceReadme {
+  $lines = @(
+    '這是「TVCA 知識庫安裝」建立的 Claude 工作資料夾。',
+    '',
+    '怎麼用：在 VS Code 選「檔案 → 開啟資料夾」打開這裡，再點右上角的 Claude 圖示開始對話。',
+    '裡面的設定（.claude\settings.json）讓 Claude 可以直接讀寫公會知識庫（tvca公關組），不用一直問權限。',
+    '要交給 Claude 處理的檔案（會議逐字稿、錄音、要整理的資料）也可以先放在這裡。',
+    '',
+    '可以刪嗎：可以，刪了不會壞任何東西；只是在別的資料夾用 Claude 時，讀寫知識庫會多問幾次權限。',
+    '再按一次安裝程式的「開始」會重新建立。'
+  )
+  Write-Utf8 (Join-Parts $Workspace '先看我.txt') (($lines -join "`r`n") + "`r`n")
+}
+
 function Connect-Everything([string]$vault) {
   Step '把 Claude 和 Obsidian 連到知識庫'
   Msg '把 Claude 和 Obsidian 連到知識庫…'
@@ -549,15 +616,19 @@ function Connect-Everything([string]$vault) {
     if (-not $claude) { Fail '找不到 Claude Code：請勾「基本軟體」再按開始。' }
     if (-not $node) { Fail '找不到 node：請勾「基本軟體」再按開始。' }
     if (-not (Test-Path -LiteralPath $server)) { Fail '找不到知識庫連接器：請勾「基本軟體」再按開始。' }
-    [void](Invoke-Tool $claude @('mcp', 'remove', 'obsidian', '-s', 'user') -Quiet)
-    $rc = Invoke-Tool $claude @('mcp', 'add', '-s', 'user', 'obsidian', '--', $node, $server, $vault)
+    $script:McpName = Get-McpName $claude
+    [void](Invoke-Tool $claude @('mcp', 'remove', 'tvca-kb', '-s', 'user') -Quiet)
+    if ($script:McpName -eq 'obsidian') { [void](Invoke-Tool $claude @('mcp', 'remove', 'obsidian', '-s', 'user') -Quiet) }
+    $rc = Invoke-Tool $claude @('mcp', 'add', '-s', 'user', $script:McpName, '--', $node, $server, $vault)
     if ($rc -ne 0) { Fail ('Claude 連接知識庫失敗（代碼 ' + $rc + '）') }
+    Info ('Claude 的知識庫連接器：' + $script:McpName)
   }
 
   $reg = $true
   if (-not $Test) { $reg = Close-Obsidian }
   New-Item -ItemType Directory -Force -Path $Workspace | Out-Null
   Write-WorkspaceSettings $vault
+  Write-WorkspaceReadme
   if ($reg) { Register-Obsidian $vault }
   else { Info 'Obsidian 沒關掉，略過登記：等一下請在 Obsidian 選「Open folder as vault」，指向上面的知識庫位置' }
 }
@@ -575,7 +646,7 @@ function Write-ClaudeMd([string]$vault) {
     '- 使用者說「資料庫」「知識庫」「vault」時，指這個 Obsidian vault：',
     ('  `' + $vault + '`'),
     '- 動手前先讀該資料夾裡的 `CLAUDE.md`（工作規則、標記格式），照它做。',
-    '  可以用 obsidian 連接器，也可以直接讀寫這個路徑；不要重新搜尋硬碟',
+    ('  可以用 ' + $script:McpName + ' 連接器' + $(if ($script:McpName -ne 'obsidian') { '（這台的 obsidian 連接器連的是別的筆記庫，查公會資料不要用它）' } else { '' }) + '，也可以直接讀寫這個路徑；不要重新搜尋硬碟'),
     '- 這個 vault 多人共用（Google 雲端硬碟同步）：不要改 `.obsidian/` 設定資料夾，也不要改 `.團隊skills/`（安裝 App 用的副本）',
     '- vault 的 `CLAUDE.md` 裡指向其他電腦的路徑（例如社群資料同步腳本）',
     '  在這台電腦上不存在；遇到需要它們的步驟就跳過，並告訴使用者'
@@ -837,7 +908,7 @@ $Defs = @{
   base    = @('基本軟體', 'Google 雲端硬碟、Obsidian、VS Code、Git、Claude Code。已經裝過的會略過', $true, $false)
   connect = @('連接知識庫', '找到「tvca公關組」資料夾，讓 Claude 和 Obsidian 讀得到（每次都會做）', $true, $true)
   skills  = @('團隊 skills', '查資料順序、雲端硬碟查找機、會議記錄機器。從知識庫複製最新版', $true, $false)
-  whisper = @('會議錄音轉文字', '會議記錄機器要用的語音辨識，要下載約 1.7 GB。不轉錄音的人不用勾', $false, $false)
+  whisper = @('會議錄音轉文字', '本機轉會議錄音，要下載約 1.7 GB。一般筆電很慢（45 分鐘錄音要 1 小時以上），建議改用外部服務轉逐字稿；不轉錄音的人不用勾', $false, $false)
 }
 
 function New-Label([string]$text, [float]$size = 9.5, [bool]$bold = $false, $color = $null, [int]$maxWidth = 0) {
