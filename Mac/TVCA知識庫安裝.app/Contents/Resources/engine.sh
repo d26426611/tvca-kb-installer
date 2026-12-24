@@ -8,7 +8,7 @@
 #
 #  base    Homebrew、Google 雲端硬碟、Obsidian、VS Code、node、uv、Claude Code、
 #          VS Code 的 Claude 外掛、知識庫連接器（mcpvault）
-#  connect 找知識庫「tvca公關組」，把 Claude（MCP）和 Obsidian 連過去（一定會做）
+#  connect 找知識庫「TVCA知識庫」（舊名 tvca公關組），把 Claude（MCP）和 Obsidian 連過去（一定會做）
 #  skills  從知識庫隱藏資料夾 .團隊skills/ 複製最新版到 ~/.claude/skills/
 #  whisper whisper-cpp、ffmpeg、語音模型（會議記錄機器用）
 #
@@ -27,7 +27,8 @@ export LANG="en_US.UTF-8" LC_ALL="en_US.UTF-8"
 exec 3>&1
 
 TEST="${TVCA_TEST:-0}"
-VAULT_NAME="tvca公關組"
+VAULT_NAME="TVCA知識庫"
+VAULT_OLD_NAME="tvca公關組"   # 2026-12 改名前的舊名：還沒改名、或同事雲端硬碟裡的捷徑仍是舊名時找得到
 SKILLS_DIR_NAME=".團隊skills"
 WORKSPACE="${HOME}/Desktop/TVCA工作區"
 MCP_NAME="obsidian"   # 公會知識庫的連接器名稱；原本有別的 obsidian 連接器且使用者選保留時是 tvca-kb
@@ -92,7 +93,7 @@ pick_from_list() {  # 每行一個選項
 
 choose_folder() {
   [ "${TEST}" = 1 ] && return 0
-  ask_kind folder "請選 Google 雲端硬碟裡的「${VAULT_NAME}」資料夾" | sed 's:/$::'
+  ask_kind folder "請選 Google 雲端硬碟裡的「${VAULT_NAME}」資料夾（舊名「${VAULT_OLD_NAME}」）" | sed 's:/$::'
 }
 
 append_once() {  # append_once 檔案 要找的字 要加的那一行
@@ -128,12 +129,16 @@ is_vault() { [ -f "$1/CLAUDE.md" ] && [ -d "$1/知識庫" ]; }
 fsize() { /usr/bin/stat -f %z "$1" 2>/dev/null || echo 0; }
 
 # ---------- 現況檢查（App 打開時跑，不改任何東西）----------
-find_vaults() {  # 每行印一個候選；只認裡面有 CLAUDE.md 和 知識庫/ 的
-  local d
-  for d in "${HOME}/Library/CloudStorage"/GoogleDrive-*/*/"${VAULT_NAME}" \
-           "${HOME}/Library/CloudStorage"/GoogleDrive-*/*/*/"${VAULT_NAME}"; do
-    if is_vault "${d}"; then printf '%s\n' "${d}"; fi
+find_vaults() {  # 每行印一個候選；只認裡面有 CLAUDE.md 和 知識庫/ 的。先找新名，一個都沒有才找舊名
+  local d name hit=""
+  for name in "${VAULT_NAME}" "${VAULT_OLD_NAME}"; do
+    for d in "${HOME}/Library/CloudStorage"/GoogleDrive-*/*/"${name}" \
+             "${HOME}/Library/CloudStorage"/GoogleDrive-*/*/*/"${name}"; do
+      if is_vault "${d}"; then printf '%s\n' "${d}"; hit=1; fi
+    done
+    [ -n "${hit}" ] && break
   done
+  return 0
 }
 
 missing_base() {  # 印出還沒裝的東西（用頓號隔開）；全裝好印空字串
@@ -173,7 +178,9 @@ scan() {
 
   found="$(find_vaults)"
   n="$(printf '%s\n' "${found}" | grep -c .)"
-  [ -f "${HOME}/.claude.json" ] && grep -qF "${VAULT_NAME}" "${HOME}/.claude.json" && connected=1
+  if [ "${n}" -gt 0 ] && [ -f "${HOME}/.claude.json" ] && printf '%s\n' "${found}" | grep -qF -f /dev/stdin "${HOME}/.claude.json"; then
+    connected=1   # 連接器指的是這次找到的位置（根資料夾改名後還指著舊位置的，算還沒連接）
+  fi
   if [ "${n}" -eq 0 ]; then
     ui "SCAN connect todo 還沒找到知識庫資料夾（安裝時會一步步帶你）"
   elif [ -n "${connected}" ]; then
@@ -325,7 +332,7 @@ locate_vault() {
 2. 等 Finder 左側出現「Google Drive」
 3. 回來按「好了，再找一次」"
     else
-      m="還是找不到「${VAULT_NAME}」資料夾。可能的原因：
+      m="還是找不到「${VAULT_NAME}」資料夾（舊名「${VAULT_OLD_NAME}」）。可能的原因：
 
 • 雲端硬碟還在同步：等一兩分鐘再找
 • 知識庫是別人「共用」給這個帳號的：到 drive.google.com →「與我共用」→ 在 ${VAULT_NAME} 按右鍵 →「整理」→「新增捷徑」→ 放到「我的雲端硬碟」，再回來找
@@ -392,7 +399,7 @@ write_workspace_readme() {
 這是「TVCA 知識庫安裝」建立的 Claude 工作資料夾。
 
 怎麼用：在 VS Code 選「檔案 → 開啟資料夾」打開這裡，再點右上角的 Claude 圖示開始對話。
-裡面的設定（.claude/settings.json）讓 Claude 可以直接讀寫公會知識庫（tvca公關組），不用一直問權限。
+裡面的設定（.claude/settings.json）讓 Claude 可以直接讀寫公會知識庫（TVCA知識庫），不用一直問權限。
 要交給 Claude 處理的檔案（會議逐字稿、錄音、要整理的資料）也可以先放在這裡。
 
 可以刪嗎：可以，刪了不會壞任何東西；只是在別的資料夾用 Claude 時，讀寫知識庫會多問幾次權限。
@@ -433,7 +440,7 @@ connect_everything() {
 import json, os, sys, time, secrets
 
 vault, workspace, home, reg_obs = sys.argv[1:5]
-NAME = "/tvca公關組"
+NAMES = ("/TVCA知識庫", "/tvca公關組")   # 新名、2026-12 改名前的舊名
 
 # (1) 工作資料夾：允許 Claude 讀寫知識庫資料夾
 s = os.path.join(workspace, ".claude", "settings.json")
@@ -445,7 +452,7 @@ if os.path.exists(s):
     except ValueError:
         data = {}
 perm = data.setdefault("permissions", {})
-dirs = [d for d in perm.get("additionalDirectories", []) if not d.rstrip("/").endswith(NAME)]
+dirs = [d for d in perm.get("additionalDirectories", []) if not d.rstrip("/").endswith(NAMES)]
 perm["additionalDirectories"] = dirs + [vault]
 json.dump(data, open(s, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
@@ -461,7 +468,7 @@ if reg_obs == "1":
         vaults = d.setdefault("vaults", {})
         for k in list(vaults):
             pth = vaults[k].get("path", "")
-            if pth.rstrip("/").endswith(NAME) and pth != vault and not os.path.isdir(pth):
+            if pth.rstrip("/").endswith(NAMES) and pth != vault and not os.path.isdir(pth):
                 del vaults[k]
         same = [k for k, v in vaults.items() if v.get("path") == vault]
         k = same[0] if same else secrets.token_hex(8)

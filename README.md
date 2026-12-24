@@ -1,11 +1,11 @@
 # TVCA 知識庫安裝包
 
-公關組同事用的工作環境安裝程式。打開後是一個視窗：勾好要做的事 → 按「開始」，不用打指令。
+TVCA 同事（秘書處、公關組、活動組、專案組）用的工作環境安裝程式。打開後是一個視窗：勾好要做的事 → 按「開始」，不用打指令。
 
 | 項目 | 內容 |
 |---|---|
 | 基本軟體 | Google 雲端硬碟、Obsidian、VS Code、Claude Code（裝過的會略過） |
-| 連接知識庫 | 找到「tvca公關組」資料夾，讓 Claude 和 Obsidian 讀得到（每次都會做） |
+| 連接知識庫 | 找到「TVCA知識庫」資料夾，讓 Claude 和 Obsidian 讀得到（每次都會做） |
 | 團隊 skills | 查資料順序、雲端硬碟查找機、會議記錄機器（從知識庫複製最新版） |
 | 會議錄音轉文字 | 要轉會議錄音的人才勾（Mac 下載約 3 GB、Windows 約 1.7 GB）。Windows 一般筆電很慢，建議改用外部服務轉逐字稿 |
 
@@ -47,6 +47,7 @@ git clone https://github.com/d26426611/tvca-kb-installer.git ~/Desktop/TVCA-Setu
 ## 之後
 
 - **團隊 skills 有新版**：直接打開安裝程式按「開始」就好（skills 從知識庫拿，不用重新下載這裡）
+- **知識庫資料夾改名了（2026-12，「tvca公關組」→「TVCA知識庫」）**：先照下面「安裝程式本身有更新」拿新版，再打開安裝程式按「開始」，就會重新連上
 - **換 Google 帳號**：先在 Google 雲端硬碟登入新帳號，再打開安裝程式按「開始」
 - **公關組說安裝程式本身有更新**：在終端機（Mac）或 PowerShell（Windows）貼上這行，再打開安裝程式
 
@@ -54,6 +55,7 @@ git clone https://github.com/d26426611/tvca-kb-installer.git ~/Desktop/TVCA-Setu
   ```
   cd ~/Desktop/TVCA-Setup && git pull
   ```
+  之前把 App 拖到「應用程式」的，pull 完把 `TVCA-Setup/Mac` 裡的新 App 再拖過去取代一次。
   Windows：
   ```
   cd "$env:USERPROFILE\Desktop\TVCA-Setup"; git pull

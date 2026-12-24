@@ -7,7 +7,7 @@
 #
 #  base    winget 裝 Google 雲端硬碟、Obsidian、VS Code、node、Git、uv；Claude Code、
 #          VS Code 的 Claude 外掛、知識庫連接器（mcpvault）
-#  connect 找知識庫「tvca公關組」，把 Claude（MCP）和 Obsidian 連過去（一定會做）
+#  connect 找知識庫「TVCA知識庫」（舊名 tvca公關組），把 Claude（MCP）和 Obsidian 連過去（一定會做）
 #  skills  從知識庫隱藏資料夾 .團隊skills\ 複製最新版到 %USERPROFILE%\.claude\skills\
 #  whisper ffmpeg、whisper-cli（GitHub 官方 Windows 版）、語音模型 turbo（約 1.6 GB）
 #
@@ -22,7 +22,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$VaultName = 'tvca公關組'
+$VaultName = 'TVCA知識庫'
+$VaultOldName = 'tvca公關組'   # 2026-12 改名前的舊名：還沒改名、或同事雲端硬碟裡的捷徑仍是舊名時找得到
 $SkillsDirName = '.團隊skills'
 $McpPkg = '@bitbonsai/mcpvault@0.12'   # 不能寫 ^0.12.1：經過 cmd 時 ^ 會被吃掉
 $HF = 'https://huggingface.co'
@@ -429,19 +430,23 @@ function Find-Vaults {  # 每個候選輸出一個字串
     # 「鏡像」模式：雲端硬碟在家目錄底下
     foreach ($n in @('My Drive', '我的雲端硬碟', 'Google Drive')) { $roots += (Join-Parts $HomeDir $n) }
   }
-  $seen = @{}
-  foreach ($r in $roots) {
-    if (-not $r -or -not (Test-Path -LiteralPath $r)) { continue }
-    $cands = @((Join-Parts $r $VaultName))
-    foreach ($l1 in @(Get-ChildItem -LiteralPath $r -Directory -Force -ErrorAction SilentlyContinue)) {
-      $cands += (Join-Parts $l1.FullName $VaultName)
-      foreach ($l2 in @(Get-ChildItem -LiteralPath $l1.FullName -Directory -Force -ErrorAction SilentlyContinue)) {
-        $cands += (Join-Parts $l2.FullName $VaultName)
+  # 先找新名，一個都沒有才找舊名
+  foreach ($vn in @($VaultName, $VaultOldName)) {
+    $seen = @{}
+    foreach ($r in $roots) {
+      if (-not $r -or -not (Test-Path -LiteralPath $r)) { continue }
+      $cands = @((Join-Parts $r $vn))
+      foreach ($l1 in @(Get-ChildItem -LiteralPath $r -Directory -Force -ErrorAction SilentlyContinue)) {
+        $cands += (Join-Parts $l1.FullName $vn)
+        foreach ($l2 in @(Get-ChildItem -LiteralPath $l1.FullName -Directory -Force -ErrorAction SilentlyContinue)) {
+          $cands += (Join-Parts $l2.FullName $vn)
+        }
+      }
+      foreach ($c in $cands) {
+        if (-not $seen.ContainsKey($c) -and (Test-Vault $c)) { $seen[$c] = $true; Write-Output $c }
       }
     }
-    foreach ($c in $cands) {
-      if (-not $seen.ContainsKey($c) -and (Test-Vault $c)) { $seen[$c] = $true; Write-Output $c }
-    }
+    if ($seen.Count -gt 0) { return }
   }
 }
 
@@ -463,12 +468,12 @@ function Find-VaultInteractive {
     if ($attempt -eq 1) {
       $m = "還沒找到知識庫資料夾。`r`n`r`n1. 打開 Google 雲端硬碟（右下角工作列的雲朵圖示），登入要用的 Google 帳號`r`n2. 等檔案總管左側出現「Google Drive」（通常是 G: 磁碟）`r`n3. 回來按「好了，再找一次」"
     } else {
-      $m = "還是找不到「" + $VaultName + "」資料夾。可能的原因：`r`n`r`n• 雲端硬碟還在同步：等一兩分鐘再找`r`n• 知識庫是別人「共用」給這個帳號的：到 drive.google.com →「與我共用」→ 在 " + $VaultName + " 按右鍵 →「整理」→「新增捷徑」→ 放到「我的雲端硬碟」，再回來找`r`n`r`n也可以按「我自己選資料夾」直接指給我。"
+      $m = "還是找不到「" + $VaultName + "」資料夾（舊名「" + $VaultOldName + "」）。可能的原因：`r`n`r`n• 雲端硬碟還在同步：等一兩分鐘再找`r`n• 知識庫是別人「共用」給這個帳號的：到 drive.google.com →「與我共用」→ 在 " + $VaultName + " 按右鍵 →「整理」→「新增捷徑」→ 放到「我的雲端硬碟」，再回來找`r`n`r`n也可以按「我自己選資料夾」直接指給我。"
     }
     $choice = Ask-Buttons $m @('先結束', '我自己選資料夾', '好了，再找一次')
     if ($choice -eq '好了，再找一次') { continue }
     if ($choice -eq '我自己選資料夾') {
-      $v = Ask-Folder ('請選 Google 雲端硬碟裡的「' + $VaultName + '」資料夾')
+      $v = Ask-Folder ('請選 Google 雲端硬碟裡的「' + $VaultName + '」資料夾（舊名「' + $VaultOldName + '」）')
       if ($v -and (Test-Vault $v)) { return $v }
       if ($v) { [void](Ask-Buttons '這個資料夾不是知識庫（裡面沒有 CLAUDE.md 和「知識庫」資料夾），請再選一次。' @('好')) }
       continue
@@ -496,7 +501,10 @@ function Set-Prop($obj, [string]$name, $value) {
 function Test-IsVaultPath([string]$p) {
   if (-not $p) { return $false }
   $t = $p.TrimEnd('\', '/')
-  return ($t.EndsWith('\' + $VaultName) -or $t.EndsWith('/' + $VaultName))
+  foreach ($vn in @($VaultName, $VaultOldName)) {
+    if ($t.EndsWith('\' + $vn) -or $t.EndsWith('/' + $vn)) { return $true }
+  }
+  return $false
 }
 
 # 工作資料夾：允許 Claude 讀寫知識庫資料夾
@@ -596,7 +604,7 @@ function Write-WorkspaceReadme {
     '這是「TVCA 知識庫安裝」建立的 Claude 工作資料夾。',
     '',
     '怎麼用：在 VS Code 選「檔案 → 開啟資料夾」打開這裡，再點右上角的 Claude 圖示開始對話。',
-    '裡面的設定（.claude\settings.json）讓 Claude 可以直接讀寫公會知識庫（tvca公關組），不用一直問權限。',
+    '裡面的設定（.claude\settings.json）讓 Claude 可以直接讀寫公會知識庫（TVCA知識庫），不用一直問權限。',
     '要交給 Claude 處理的檔案（會議逐字稿、錄音、要整理的資料）也可以先放在這裡。',
     '',
     '可以刪嗎：可以，刪了不會壞任何東西；只是在別的資料夾用 Claude 時，讀寫知識庫會多問幾次權限。',
@@ -852,7 +860,12 @@ function Get-ScanInfo {
 
   $found = @(Find-Vaults)
   $cj = Join-Parts $HomeDir '.claude.json'
-  $connected = (Test-Path -LiteralPath $cj) -and ([IO.File]::ReadAllText($cj, [System.Text.Encoding]::UTF8).Contains($VaultName))
+  # 已連接＝連接器設定裡有這次找到的位置（JSON 裡 \ 會寫成 \\）；根資料夾改名後還指著舊位置的，算還沒連接
+  $connected = $false
+  if (Test-Path -LiteralPath $cj) {
+    $cjText = [IO.File]::ReadAllText($cj, [System.Text.Encoding]::UTF8)
+    foreach ($fv in $found) { if ($cjText.Contains($fv.Replace('\', '\\')) -or $cjText.Contains($fv)) { $connected = $true } }
+  }
   if ($found.Count -eq 0) { $s.connect = @($false, '還沒找到知識庫（安裝時會帶你）') }
   elseif ($connected) { $s.connect = @($true, '已連接；重跑會重新檢查') }
   else { $s.connect = @($false, '找到知識庫，還沒連接') }
@@ -906,7 +919,7 @@ $W = Px 640
 $Order = @('base', 'connect', 'skills', 'whisper')
 $Defs = @{
   base    = @('基本軟體', 'Google 雲端硬碟、Obsidian、VS Code、Git、Claude Code。已經裝過的會略過', $true, $false)
-  connect = @('連接知識庫', '找到「tvca公關組」資料夾，讓 Claude 和 Obsidian 讀得到（每次都會做）', $true, $true)
+  connect = @('連接知識庫', '找到「TVCA知識庫」資料夾，讓 Claude 和 Obsidian 讀得到（每次都會做）', $true, $true)
   skills  = @('團隊 skills', '查資料順序、雲端硬碟查找機、會議記錄機器。從知識庫複製最新版', $true, $false)
   whisper = @('會議錄音轉文字', '本機轉會議錄音，要下載約 1.7 GB。一般筆電很慢（45 分鐘錄音要 1 小時以上），建議改用外部服務轉逐字稿；不轉錄音的人不用勾', $false, $false)
 }
@@ -1063,7 +1076,7 @@ function Start-Run {
   Write-Log ('========== ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '　' + ($chosen -join ',') + '　' + [Environment]::OSVersion.VersionString)
   try {
     Invoke-Steps $chosen
-    Show-Result $true ("知識庫位置：" + $script:Vault + "`r`n`r`n第一次安裝還剩兩件事：`r`n1. 按「在檔案總管顯示知識庫」，在「tvca公關組」上按右鍵 → 找 Google 雲端硬碟的「離線存取」→「可離線使用」（約 1.5 GB），Claude 讀檔才會快。Windows 11 要先點「顯示其他選項」。`r`n2. 按「打開 VS Code」，點右上角的 Claude 圖示（星芒）用公司帳號登入，問它「知識庫的索引有哪些分類？」能回答就完成了。`r`n`r`n之後要用 Claude，打開桌面的「TVCA工作區」資料夾就好。Obsidian 會自己出現知識庫。")
+    Show-Result $true ("知識庫位置：" + $script:Vault + "`r`n`r`n第一次安裝還剩兩件事：`r`n1. 按「在檔案總管顯示知識庫」，在「" + (Split-Path -Leaf $script:Vault) + "」上按右鍵 → 找 Google 雲端硬碟的「離線存取」→「可離線使用」（約 1.5 GB），Claude 讀檔才會快。Windows 11 要先點「顯示其他選項」。`r`n2. 按「打開 VS Code」，點右上角的 Claude 圖示（星芒）用公司帳號登入，問它「知識庫的索引有哪些分類？」能回答就完成了。`r`n`r`n之後要用 Claude，打開桌面的「TVCA工作區」資料夾就好。Obsidian 會自己出現知識庫。")
     Set-Phase 'done'
   } catch {
     $script:Abort = $false
