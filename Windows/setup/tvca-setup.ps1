@@ -11,11 +11,15 @@
 #  skills  從知識庫隱藏資料夾 .團隊skills\ 複製最新版到 %USERPROFILE%\.claude\skills\
 #  whisper ffmpeg、whisper-cli（GitHub 官方 Windows 版）、語音模型 turbo（約 1.6 GB）
 #
+#  更新（不開視窗、不問問題）：同事跟 Claude 說「更新 TVCA 工具」時，由 tvca-update skill 呼叫（先 git pull）
+#    powershell -NoProfile -ExecutionPolicy Bypass -File tvca-setup.ps1 -Update
+#
 #  維護用（不開視窗、不裝軟體、不碰 claude mcp，可以在 Mac 的 pwsh 跑）：
 #    pwsh -File tvca-setup.ps1 -Test -TestHome <假家目錄> -TestRoots <假雲端硬碟根目錄>,… -Steps connect,skills
 # ============================================================
 param(
   [switch]$Test,
+  [switch]$Update,
   [string]$TestHome = '',
   [string[]]$TestRoots = @(),
   [string]$Steps = 'connect,skills'
@@ -72,6 +76,9 @@ $script:Winget = ''
 $script:McpName = 'obsidian'   # 公會知識庫的連接器名稱；原本有別的 obsidian 連接器且使用者選保留時是 tvca-kb
 $script:DownloadLabel = ''
 $script:SkillsResult = ''
+$script:ToolLines = @()     # 上一個外部程式的輸出（winget 失敗時要從裡面找安裝檔自己的結束代碼）
+$script:NeedReboot = @()    # 已經裝好、但要重新開機才能用的軟體
+$script:SourceChecked = $false   # 這次執行檢查過 winget 的軟體清單了
 
 # ---------- 紀錄與畫面更新（測試模式印到主控台）----------
 function Pump {
@@ -101,6 +108,7 @@ function Msg([string]$t) {
 }
 
 function Set-StepState([string]$id, [string]$state, [string]$text = '') {
+  if ($Update) { return }
   if (-not $script:UI) { Write-Host ('@@ITEM ' + $id + ' ' + $state + ' ' + $text); return }
   $r = $script:UI.Rows[$id]
   if ($state -eq 'running') {
@@ -113,6 +121,8 @@ function Set-StepState([string]$id, [string]$state, [string]$text = '') {
     $r.Status.Text = '這次不做'; $r.Status.ForeColor = [System.Drawing.Color]::Gray
   } elseif ($state -eq 'fail') {
     $r.Status.Text = '✗ 卡住了'; $r.Status.ForeColor = [System.Drawing.Color]::Firebrick
+  } elseif ($state -eq 'reboot') {
+    $r.Status.Text = '等重新開機'; $r.Status.ForeColor = [System.Drawing.Color]::DarkOrange
   }
   Pump
 }
@@ -160,7 +170,9 @@ function New-ButtonRow([string[]]$buttons) {
 }
 
 # 跳出視窗，回傳按下的按鈕文字。最後一個按鈕是預設。
+# 更新模式沒有視窗可以問：回傳空字串，呼叫的地方會用最保守的答案（保留原本的）
 function Ask-Buttons([string]$message, [string[]]$buttons) {
+  if ($Update) { return '' }
   if (-not $script:UI) { return $buttons[0] }
   $d = New-Dialog $message
   $r = New-ButtonRow $buttons
@@ -171,6 +183,7 @@ function Ask-Buttons([string]$message, [string[]]$buttons) {
 }
 
 function Ask-List([string]$message, [string[]]$options) {
+  if ($Update) { return '' }
   if (-not $script:UI) { return $options[0] }
   $d = New-Dialog $message
   $cb = New-Object System.Windows.Forms.ComboBox
@@ -251,6 +264,7 @@ function New-Psi([string]$File, [string[]]$ArgList) {
 
 function Write-ToolLine([string]$l, [bool]$quiet) {
   $l = $l -replace '[\x00-\x08\x0B-\x1F]', ''
+  if ($l.Trim()) { $script:ToolLines += $l }
   # winget／curl 的進度條、轉圈圈不要寫進紀錄
   if (-not $quiet -and $l.Trim() -and $l -notmatch '[█▒]|^\s*[-\\|/]\s*$') { Info $l }
 }
@@ -267,6 +281,7 @@ function Stop-Tree($proc) {
 # 跑外部程式：輸出逐行寫進紀錄，等待時讓視窗保持可以操作。回傳結束代碼
 function Invoke-Tool {
   param([string]$File, [string[]]$ArgList = @(), [switch]$Quiet, [string]$WatchFile = '', [long]$WatchTotal = 0)
+  $script:ToolLines = @()
   if (-not $File) { return 9009 }
   try { $p = [System.Diagnostics.Process]::Start((New-Psi $File $ArgList)) } catch { Info ('（啟動失敗：' + $File + '）'); return 9009 }
   $p.StandardInput.Close()
@@ -352,10 +367,85 @@ function Add-UserPath([string]$dir) {
 function Test-Winget([string]$id) {
   return ((Invoke-Tool $script:Winget @('list', '--id', $id, '-e', '--accept-source-agreements') -Quiet) -eq 0)
 }
+# winget 的軟體清單是一個 Appx 套件，版本號開頭就是日期（2026.1224.… ＝ 12/24；1/3 會是 2027.103.…）
+# 回傳最新的日期，查不到回傳 $null
+function Get-SourceDate {
+  $o = Invoke-Capture 'powershell.exe' @('-NoProfile', '-Command', "(Get-AppxPackage -Name 'Microsoft.Winget.Source*').Version")
+  $best = $null
+  foreach ($m in [regex]::Matches([string]$o, '(?m)^\s*(\d{4})\.(\d{3,4})\.')) {
+    $d = $null
+    try { $d = [datetime]::ParseExact(($m.Groups[1].Value + $m.Groups[2].Value.PadLeft(4, '0')), 'yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture) } catch { }
+    if ($null -ne $d -and ($null -eq $best -or $d -gt $best)) { $best = $d }
+  }
+  return $best
+}
+# 微軟每天都會更新清單，兩天內的算新
+function Test-SourceFresh {
+  $d = Get-SourceDate
+  return ($null -ne $d -and ([datetime]::UtcNow.Date - $d).TotalDays -le 2)
+}
+# 用系統管理員身分跑一行 PowerShell（會跳「是否允許變更」），等它跑完。按「否」或跑不起來回傳 -1
+function Invoke-Elevated([string]$cmd) {
+  try {
+    $p = Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -Command ' + (Quote-Arg $cmd)) -Verb RunAs -WindowStyle Hidden -PassThru
+    while (-not $p.WaitForExit(200)) { Pump }
+    return $p.ExitCode
+  } catch {
+    if ([string]$_.Exception.Message -eq 'TVCA_ABORT') { throw }
+    return -1
+  }
+}
+# 裝第一個軟體前檢查一次。清單過期時會去抓已經不存在的檔案而 404（2026-12-24 同事電腦：清單舊了 8 天以上，winget 自己更新不了）
+# 「winget source update」失敗也會回 0，所以用清單日期判斷，不看結束代碼。修不好不停下來，照舊清單裝裝看
+function Update-WingetSource {
+  if ($script:SourceChecked) { return }
+  $script:SourceChecked = $true
+  if (Test-SourceFresh) { return }
+  Msg '更新 winget 的軟體清單…'
+  [void](Invoke-Tool $script:Winget @('source', 'update', '--name', 'winget'))
+  if (Test-SourceFresh) { Info 'winget 的軟體清單：已更新'; return }
+
+  Info '（winget 自己更新不了，改成直接安裝微軟的清單檔）'
+  # 官方說明：1.10 以上用 source2.msix，舊版用 source.msix
+  $name = 'source.msix'
+  if ([string](Invoke-Capture $script:Winget @('-v')) -match '(\d+)\.(\d+)' -and [version]($Matches[1] + '.' + $Matches[2]) -ge [version]'1.10') { $name = 'source2.msix' }
+  $file = [IO.Path]::Combine([IO.Path]::GetTempPath(), ('tvca-winget-' + $name))
+  $rc = Invoke-Tool (Get-Curl) @('-L', '--fail', '--retry', '3', '-sS', '-o', $file, ('https://cdn.winget.microsoft.com/cache/' + $name))
+  if ($rc -eq 0) {
+    $cmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; `$ProgressPreference='SilentlyContinue'; Add-AppxPackage -Path '" + $file.Replace("'", "''") + "' -ErrorAction Stop"
+    [void](Invoke-Tool 'powershell.exe' @('-NoProfile', '-Command', $cmd))
+    # 有的電腦不准一般使用者裝這種套件（0x80070005 存取被拒，2026-12-24 同事電腦），改用系統管理員身分再裝一次
+    if (-not (Test-SourceFresh)) {
+      Msg '更新軟體清單需要系統管理員權限…（跳出「是否允許變更」請按「是」）'
+      $rc = Invoke-Elevated $cmd
+      if ($rc -ne 0) { Info ('（用系統管理員身分也沒裝成功，代碼 ' + $rc + '）') }
+    }
+  }
+  Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+  if (Test-SourceFresh) { Info 'winget 的軟體清單：已更新' } else { Info '（軟體清單還是舊的，先用舊清單裝裝看）' }
+}
+
+# winget 的 -1978335226（0x8A150006）只代表「安裝檔回報失敗」，真正的原因在它輸出的
+# 「安裝程式失敗，結束代碼為: N」那一行（英文版是 Installer failed with exit code: N）。找不到就回傳空字串
+function Get-InstallerCode($lines) {
+  $n = ''
+  foreach ($l in @($lines)) { if ([string]$l -match '(?i)(?:結束代碼|结束代码|退出代碼|退出代码|exit code)[^\d-]{0,6}(-?\d+)') { $n = $Matches[1] } }
+  return $n
+}
+# 安裝檔結束代碼的白話說明與處理方式（2026-12-24 從 winget 原始碼與 Google 的 setup.exe 對出來，見 CLAUDE.md）
+function Get-InstallerAdvice([string]$id, [string]$n) {
+  $restart = '請選「重新啟動」（不是「關機」），開機後再打開這個視窗按「開始」。'
+  if ($n -eq '1610' -and $id -eq 'Google.GoogleDrive') { return ('這台電腦可能有更新在等重新開機，現在不能裝。' + $restart) }
+  if ($n -eq '1618') { return ('有另一個安裝程式正在跑。等它跑完再按一次「開始」；等不到的話，' + $restart) }
+  if ($n -eq '1633') { return '這台電腦的 Windows 版本或處理器不支援。請先把 Windows 更新到最新版再試。' }
+  if ($id -eq 'Google.GoogleDrive') { return ('先重新開機再試：' + $restart + '還是不行，就到 google.com/drive/download 自己下載安裝，裝好再按「開始」。') }
+  return '可以再按一次「開始」重試。'
+}
 # -UserScope：先試「只裝給自己用」（不需要管理員、不會跳「是否允許變更」），不行才改一般安裝
 # （2026-12 同事實測：Git 一般安裝會跳 UAC，沒按到就失敗；--scope user 才成功）
 function Install-Winget([string]$id, [string]$label, [switch]$UserScope) {
   if (Test-Winget $id) { Info ($label + '：已安裝'); return }
+  Update-WingetSource
   $args0 = @('install', '--id', $id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements')
   if ($UserScope) {
     Msg ('安裝 ' + $label + '…')
@@ -365,13 +455,28 @@ function Install-Winget([string]$id, [string]$label, [switch]$UserScope) {
   }
   Msg ('安裝 ' + $label + '…（跳出「是否允許變更」請按「是」）')
   $rc = Invoke-Tool $script:Winget $args0
-  # -1978335189：沒有可用的更新；-1978335135：已經裝過
-  if ($rc -ne 0 -and $rc -ne -1978335189 -and $rc -ne -1978335135) { Fail ($label + ' 安裝失敗（winget 代碼 ' + $rc + '）。可以再按一次「開始」重試。') }
+  # -1978335189：沒有可用的更新；-1978335135、-1978334963：已經裝過
+  if ($rc -ne 0 -and $rc -ne -1978335189 -and $rc -ne -1978335135 -and $rc -ne -1978334963) {
+    # -2145844844＝HTTP 404：清單過期，或軟體商把檔案移走了
+    if ($rc -eq -2145844844) { Fail ($label + ' 的下載檔找不到（winget 代碼 ' + $rc + '，404）。多半是 winget 的軟體清單太舊：請打開 Microsoft Store，更新「應用程式安裝程式」（App Installer），再按「開始」。還是不行，就自己下載安裝 ' + $label + '，裝好再按「開始」。') }
+    $n = Get-InstallerCode $script:ToolLines
+    if ($n -eq '3010') {
+      # 3010＝裝好了，要重新開機。winget 的清單沒列這個代碼時會誤報成失敗
+      Info ($label + '：裝好了，要重新開機才能用')
+      $script:NeedReboot += $label
+    } else {
+      $codes = 'winget 代碼 ' + $rc
+      if ($n) { $codes += '，安裝檔代碼 ' + $n }
+      Fail ($label + ' 安裝失敗（' + $codes + '）。' + (Get-InstallerAdvice $id $n))
+    }
+  }
   Update-PathEnv
 }
 
 function Install-Base {
   Step '基本軟體（已經裝過的會略過）'
+  $script:NeedReboot = @()
+  $script:SourceChecked = $false
   if ($Test) { Info '（測試模式：不裝軟體）'; return }
   $script:Winget = Find-Exe @('winget.exe') @((Join-Parts $LocalDir 'Microsoft' 'WindowsApps' 'winget.exe'))
   if (-not $script:Winget) { Fail '這台電腦沒有 winget。請打開 Microsoft Store，搜尋「應用程式安裝程式」（App Installer）安裝或更新，再按一次「開始」。' }
@@ -409,6 +514,11 @@ function Install-Base {
     Msg '安裝知識庫連接器（讓 Claude 讀寫 Obsidian 筆記）…'
     $rc = Invoke-Tool (Get-Npm) @('install', '-g', $McpPkg)
     if ($rc -ne 0 -or -not (Test-Path -LiteralPath (Get-McpServer))) { Fail ('知識庫連接器安裝失敗（代碼 ' + $rc + '）') }
+  }
+
+  # 其他軟體都裝完才停：Google 雲端硬碟沒重新開機可能打不開，下一步會找不到知識庫
+  if ($script:NeedReboot.Count -gt 0) {
+    throw ('TVCA_REBOOT:' + ($script:NeedReboot -join '、') + ' 裝好了，要重新開機才能用。請選「重新啟動」（不是「關機」），開機後再打開這個視窗按「開始」，會從還沒做完的地方繼續。')
   }
 }
 
@@ -547,6 +657,7 @@ function Register-Obsidian([string]$vault) {
 
 function Close-Obsidian {
   if (-not (Get-Process -Name Obsidian -ErrorAction SilentlyContinue)) { return $true }
+  if ($Update) { return $false }   # 更新時不主動關掉使用者的 Obsidian
   [void](Ask-Buttons '要把知識庫登記到 Obsidian，需要先關掉 Obsidian（筆記會自動存好，不會遺失）。' @('好'))
   Get-Process -Name Obsidian -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }
   for ($i = 0; $i -lt 40; $i++) {
@@ -837,9 +948,62 @@ function Invoke-Steps([string[]]$chosen) {
   Info ('Claude 工作資料夾：' + $Workspace)
 }
 
+# 連接器設定裡現在指的是哪一個知識庫（JSON 裡 \ 會寫成 \\）；沒有就回傳空字串
+function Get-ConnectedVault([string[]]$found) {
+  $cj = Join-Parts $HomeDir '.claude.json'
+  if (-not (Test-Path -LiteralPath $cj)) { return '' }
+  # 先只看連接器那一段：整份設定檔還有「開過的資料夾」紀錄，直接打開過知識庫資料夾的會被誤認成已連接
+  $d = Read-Json $cj
+  if ($d) {
+    if (-not $d.PSObject.Properties['mcpServers']) { return '' }
+    $vals = @()
+    foreach ($prop in @($d.mcpServers.PSObject.Properties)) { $vals += @(@($prop.Value.args) | ForEach-Object { [string]$_ }) }
+    foreach ($fv in $found) { if ($fv -and $vals -contains $fv) { return $fv } }
+    return ''
+  }
+  # 設定檔太大、PowerShell 5.1 讀不動時，退回整份找字
+  $cjText = [IO.File]::ReadAllText($cj, [System.Text.Encoding]::UTF8)
+  foreach ($fv in $found) { if ($fv -and ($cjText.Contains($fv.Replace('\', '\\')) -or $cjText.Contains($fv))) { return $fv } }
+  return ''
+}
+
+# 更新（不開視窗）：連接位置沒變就不重連，只更新 skills、CLAUDE.md 那一段和說明檔（跟 Mac 版 update_all 同一套規則）
+function Invoke-Update {
+  Step '更新 TVCA 工具'
+  $found = @(Find-Vaults)
+  if ($found.Count -eq 0) { Fail ('找不到知識庫資料夾「' + $VaultName + '」。請確認 Google 雲端硬碟有打開、已登入；還是不行就打開安裝程式按「開始」，會一步步帶你。') }
+  $vault = [string](Get-ConnectedVault $found)
+  if ($vault) {
+    Info ('知識庫連接：沒有變動（' + $vault + '）')
+    $script:McpName = Get-McpName (Get-Claude)
+    if (Test-Path -LiteralPath $Workspace) { Write-WorkspaceReadme }
+  } else {
+    if ($found.Count -gt 1) { Fail '找到不只一個知識庫資料夾，沒辦法自己決定要用哪一個。請打開安裝程式按「開始」選一次。' }
+    $vault = [string]$found[0]
+    Connect-Everything $vault
+  }
+  $script:Vault = $vault
+
+  $verFile = Join-Parts $SkillsDst '.tvca-skills-version'
+  $oldVer = ''
+  if (Test-Path -LiteralPath $verFile) { $oldVer = [string](Get-Content -LiteralPath $verFile -Encoding UTF8 -TotalCount 1) }
+  Install-Skills $vault
+  $newVer = [string](Get-Content -LiteralPath $verFile -Encoding UTF8 -TotalCount 1)
+  Write-ClaudeMd $vault
+
+  Step '更新完成'
+  if ($oldVer -eq $newVer) { Info ('團隊 skills：本來就是最新版（' + $newVer + '）') }
+  else {
+    if (-not $oldVer) { $oldVer = '還沒裝過' }
+    Info ('團隊 skills：' + $oldVer + ' → ' + $newVer)
+  }
+  Info '開一個新對話就會用到新版。'
+}
+
 function Get-ErrorText($err) {
   $m = [string]$err.Exception.Message
   if ($m.StartsWith('TVCA_FAIL:')) { return $m.Substring(10) }
+  if ($m.StartsWith('TVCA_REBOOT:')) { return $m.Substring(12) }
   if ($m -eq 'TVCA_ABORT') { return '已中止。' }
   return ('發生沒預期的錯誤：' + $m + '（第 ' + $err.InvocationInfo.ScriptLineNumber + ' 行）')
 }
@@ -859,13 +1023,8 @@ function Get-ScanInfo {
   if ($miss.Count -eq 0) { $s.base = @($true, '都裝好了') } else { $s.base = @($false, ('還沒裝：' + ($miss -join '、'))) }
 
   $found = @(Find-Vaults)
-  $cj = Join-Parts $HomeDir '.claude.json'
-  # 已連接＝連接器設定裡有這次找到的位置（JSON 裡 \ 會寫成 \\）；根資料夾改名後還指著舊位置的，算還沒連接
-  $connected = $false
-  if (Test-Path -LiteralPath $cj) {
-    $cjText = [IO.File]::ReadAllText($cj, [System.Text.Encoding]::UTF8)
-    foreach ($fv in $found) { if ($cjText.Contains($fv.Replace('\', '\\')) -or $cjText.Contains($fv)) { $connected = $true } }
-  }
+  # 已連接＝連接器設定裡有這次找到的位置；根資料夾改名後還指著舊位置的，算還沒連接
+  $connected = [bool](Get-ConnectedVault $found)
   if ($found.Count -eq 0) { $s.connect = @($false, '還沒找到知識庫（安裝時會帶你）') }
   elseif ($connected) { $s.connect = @($true, '已連接；重跑會重新檢查') }
   else { $s.connect = @($false, '找到知識庫，還沒連接') }
@@ -884,6 +1043,15 @@ function Get-ScanInfo {
   if ((Find-Exe @('whisper-cli.exe') @()) -and (Get-Size (Join-Parts $ModelDir $ModelName)) -eq $ModelSize) { $s.whisper = @($true, '已安裝') }
   else { $s.whisper = @($false, '沒裝') }
   return $s
+}
+
+# ---------- 更新模式：不開視窗 ----------
+if ($Update) {
+  # 輸出是給 Claude 讀的：不設 UTF-8 的話，中文版 Windows 會用 Big5 輸出，中文變亂碼
+  try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+  New-Item -ItemType Directory -Force -Path $LocalDir | Out-Null
+  if (-not $Test) { Update-PathEnv }
+  try { Invoke-Update; exit 0 } catch { Write-Log ('[卡住了] ' + (Get-ErrorText $_)); exit 1 }
 }
 
 # ---------- 測試模式：不開視窗 ----------
@@ -1048,13 +1216,13 @@ function Set-Phase([string]$phase) {
   $form.AcceptButton = $(if ($phase -eq 'done') { $btnQuit } else { $btnStart })
 }
 
-function Show-Result([bool]$ok, [string]$text) {
+function Show-Result([bool]$ok, [string]$text, [string]$title = '⚠ 卡住了') {
   $u = $script:UI
   if ($ok) {
     $u.ResultTitle.Text = '✓ 完成了！'; $u.ResultTitle.ForeColor = [System.Drawing.Color]::ForestGreen
     $u.Result.BackColor = [System.Drawing.Color]::FromArgb(236, 248, 238)
   } else {
-    $u.ResultTitle.Text = '⚠ 卡住了'; $u.ResultTitle.ForeColor = [System.Drawing.Color]::DarkOrange
+    $u.ResultTitle.Text = $title; $u.ResultTitle.ForeColor = [System.Drawing.Color]::DarkOrange
     $u.Result.BackColor = [System.Drawing.Color]::FromArgb(253, 243, 230)
   }
   $u.ResultBtns.Visible = $ok
@@ -1080,10 +1248,17 @@ function Start-Run {
     Set-Phase 'done'
   } catch {
     $script:Abort = $false
+    $reboot = ([string]$_.Exception.Message).StartsWith('TVCA_REBOOT:')
     $m = Get-ErrorText $_
-    foreach ($id in $Order) { if ($script:UI.Rows[$id].Status.Text -eq '進行中…') { Set-StepState $id 'fail' } }
-    Info ('[卡住了] ' + $m)
-    Show-Result $false ($m + "`r`n`r`n可以按「再試一次」。還是不行，請把這個視窗截圖，傳給幫你安裝的人。")
+    $state = 'fail'; if ($reboot) { $state = 'reboot' }
+    foreach ($id in $Order) { if ($script:UI.Rows[$id].Status.Text -eq '進行中…') { Set-StepState $id $state } }
+    if ($reboot) {
+      Info ('[要重新開機] ' + $m)
+      Show-Result $false $m '重新開機後再繼續'
+    } else {
+      Info ('[卡住了] ' + $m)
+      Show-Result $false ($m + "`r`n`r`n可以按「再試一次」。還是不行，請把這個視窗截圖，傳給幫你安裝的人。")
+    }
     Set-Phase 'failed'
   } finally {
     $script:Running = $false

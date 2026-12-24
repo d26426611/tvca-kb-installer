@@ -5,6 +5,8 @@
 #
 #    engine.sh scan                          檢查這台電腦現況（不改任何東西）
 #    engine.sh run base,connect,skills,whisper   照勾選的項目安裝
+#    engine.sh update                        不開視窗、不問問題的更新（同事跟 Claude 說「更新 TVCA 工具」時，
+#                                            由 tvca-update skill 呼叫；先 git pull 再跑這個）
 #
 #  base    Homebrew、Google 雲端硬碟、Obsidian、VS Code、node、uv、Claude Code、
 #          VS Code 的 Claude 外掛、知識庫連接器（mcpvault）
@@ -27,6 +29,8 @@ export LANG="en_US.UTF-8" LC_ALL="en_US.UTF-8"
 exec 3>&1
 
 TEST="${TVCA_TEST:-0}"
+AUTO=0   # 1＝update 模式：沒有視窗可以問，需要選擇時一律用最保守的答案，不能決定就停下來說明
+APPS_DIR="${TVCA_APPS_DIR:-/Applications}"
 VAULT_NAME="TVCA知識庫"
 VAULT_OLD_NAME="tvca公關組"   # 2026-12 改名前的舊名：還沒改名、或同事雲端硬碟裡的捷徑仍是舊名時找得到
 SKILLS_DIR_NAME=".團隊skills"
@@ -56,7 +60,7 @@ BREW="" PREFIX="" NODE="" NPM="" UV="" SERVER="" CLAUDE="" VAULT=""
 trap 'pkill -TERM -P $$ 2>/dev/null; exit 143' TERM INT
 
 # ---------- 小工具 ----------
-ui()   { printf '@@%s\n' "$*" >&3; }
+ui()   { [ "${AUTO}" = 1 ] || printf '@@%s\n' "$*" >&3; }
 item() { ui "ITEM $*"; }
 step() { printf '\n==> %s\n' "$1"; }
 info() { printf '    %s\n' "$1"; }
@@ -71,10 +75,12 @@ fail() {
 
 # 跳出視窗，印出按下的按鈕。dialog "訊息" "按鈕1" ["按鈕2" …]；最後一個是預設。
 dialog() {
+  [ "${AUTO}" = 1 ] && return 0
   if [ "${TEST}" = 1 ]; then printf '%s' "$2"; return 0; fi
   ask_kind buttons "$@"
 }
 ask_kind() {  # ask_kind 種類 參數…（種類本身不編碼）
+  [ "${AUTO}" = 1 ] && return 0
   local kind="$1" line a ans=""; shift
   line="ASK ${kind}"
   for a in "$@"; do line="${line} $(b64 "${a}")"; done
@@ -141,6 +147,16 @@ find_vaults() {  # 每行印一個候選；只認裡面有 CLAUDE.md 和 知識�
   return 0
 }
 
+connected_vault() {  # connected_vault 候選清單：印出 Claude 連接器現在指的那一個；沒有就印空的
+  # 只看連接器那一段：整份設定檔還有「開過的資料夾」紀錄，直接打開過知識庫資料夾的會被誤認成已連接
+  local v servers
+  [ -f "${HOME}/.claude.json" ] || return 0
+  servers="$(/usr/bin/plutil -extract mcpServers xml1 -o - "${HOME}/.claude.json" 2>/dev/null)" || servers=""
+  while IFS= read -r v; do
+    if [ -n "${v}" ] && printf '%s' "${servers}" | grep -qF -- "<string>${v}</string>"; then printf '%s' "${v}"; return 0; fi
+  done <<< "$1"
+}
+
 missing_base() {  # 印出還沒裝的東西（用頓號隔開）；全裝好印空字串
   local miss="" b prefix
   [ -d "/Applications/Google Drive.app" ] || miss="${miss}、Google 雲端硬碟"
@@ -178,9 +194,7 @@ scan() {
 
   found="$(find_vaults)"
   n="$(printf '%s\n' "${found}" | grep -c .)"
-  if [ "${n}" -gt 0 ] && [ -f "${HOME}/.claude.json" ] && printf '%s\n' "${found}" | grep -qF -f /dev/stdin "${HOME}/.claude.json"; then
-    connected=1   # 連接器指的是這次找到的位置（根資料夾改名後還指著舊位置的，算還沒連接）
-  fi
+  connected="$(connected_vault "${found}")"   # 連接器指的是這次找到的位置（根資料夾改名後還指著舊位置的，算還沒連接）
   if [ "${n}" -eq 0 ]; then
     ui "SCAN connect todo 還沒找到知識庫資料夾（安裝時會一步步帶你）"
   elif [ -n "${connected}" ]; then
@@ -674,8 +688,52 @@ run_steps() {
   ui "DONE ${VAULT}"
 }
 
+# ---------- 更新（不開視窗）：連接位置沒變就不重連，只更新 skills、CLAUDE.md 那一段和說明檔 ----------
+update_all() {
+  AUTO=1
+  local found n old_ver="" new_ver app here
+  step "更新 TVCA 工具"
+  locate_tools
+  found="$(find_vaults)"
+  n="$(printf '%s\n' "${found}" | grep -c .)"
+  [ "${n}" -gt 0 ] || fail "找不到知識庫資料夾「${VAULT_NAME}」。請確認 Google 雲端硬碟有打開、已登入；還是不行就打開安裝程式按「開始」，會一步步帶你。"
+  VAULT="$(connected_vault "${found}")"
+  if [ -n "${VAULT}" ]; then
+    info "知識庫連接：沒有變動（${VAULT}）"
+    choose_mcp_name
+    if [ -d "${WORKSPACE}" ]; then write_workspace_readme; fi
+  else
+    [ "${n}" -eq 1 ] || fail "找到不只一個知識庫資料夾，沒辦法自己決定要用哪一個。請打開安裝程式按「開始」選一次。"
+    VAULT="${found}"
+    connect_everything
+  fi
+
+  [ -f "${HOME}/.claude/skills/.tvca-skills-version" ] && old_ver="$(head -1 "${HOME}/.claude/skills/.tvca-skills-version")"
+  install_skills
+  new_ver="$(head -1 "${HOME}/.claude/skills/.tvca-skills-version")"
+  write_claude_md
+
+  # 之前把 App 拖到「應用程式」的，換成這次的新版（這支引擎就在新版 App 裡面）
+  here="$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)"
+  app="${APPS_DIR}/TVCA知識庫安裝.app"
+  if [ -d "${app}" ] && [ "${here##*/}" = "TVCA知識庫安裝.app" ] && [ "${here}" != "${app}" ] && ! diff -rq "${here}" "${app}" >/dev/null 2>&1; then
+    rm -rf "${APPS_DIR}/.tmp-tvca.app"
+    if /usr/bin/ditto "${here}" "${APPS_DIR}/.tmp-tvca.app" && rm -rf "${app}" && mv "${APPS_DIR}/.tmp-tvca.app" "${app}"; then
+      info "「應用程式」裡的安裝程式：已換成新版"
+    else
+      rm -rf "${APPS_DIR}/.tmp-tvca.app"; info "「應用程式」裡的安裝程式換不掉，請把 TVCA-Setup/Mac 裡的 App 拖過去取代"
+    fi
+  fi
+
+  step "更新完成"
+  if [ "${old_ver}" = "${new_ver}" ]; then info "團隊 skills：本來就是最新版（${new_ver}）"
+  else info "團隊 skills：${old_ver:-還沒裝過} → ${new_ver}"; fi
+  info "開一個新對話就會用到新版。"
+}
+
 case "${1:-}" in
   scan) scan ;;
+  update) update_all </dev/null ;;
   run)  run_steps "${2:-base,connect,skills}" ;;
-  *)    echo "用法：engine.sh scan | engine.sh run base,connect,skills,whisper" >&2; exit 2 ;;
+  *)    echo "用法：engine.sh scan | engine.sh run base,connect,skills,whisper | engine.sh update" >&2; exit 2 ;;
 esac

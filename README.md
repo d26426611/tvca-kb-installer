@@ -35,9 +35,14 @@ git clone https://github.com/d26426611/tvca-kb-installer.git ~/Desktop/TVCA-Setu
    winget install --id Git.Git -e --scope user
    ```
    如果顯示失敗，改貼 `winget install --id Git.Git -e`，跳出「是否允許變更」要按「是」
+
+   如果看到「嘗試更新來源失敗」或 404，是 winget 的軟體清單太舊：在開始選單的 PowerShell 上按右鍵 →「以系統管理員身分執行」，貼這行更新清單，再回原本的視窗裝一次 Git
+   ```
+   Add-AppxPackage https://cdn.winget.microsoft.com/cache/source2.msix
+   ```
 2. **關掉 PowerShell 再重新打開**，貼上這行，按 Enter：
    ```
-   git clone https://github.com/d26426611/tvca-kb-installer.git "$env:USERPROFILE\Desktop\TVCA-Setup"
+   git clone https://github.com/d26426611/tvca-kb-installer.git "$([Environment]::GetFolderPath('Desktop'))\TVCA-Setup"
    ```
 
 **打開**：桌面的 `TVCA-Setup` → `Windows` → 雙擊 `Start-TVCA-Setup.bat`。詳細說明看同一個資料夾的 `README.txt`。
@@ -46,10 +51,14 @@ git clone https://github.com/d26426611/tvca-kb-installer.git ~/Desktop/TVCA-Setu
 
 ## 之後
 
-- **團隊 skills 有新版**：直接打開安裝程式按「開始」就好（skills 從知識庫拿，不用重新下載這裡）
-- **知識庫資料夾改名了（2026-12，「tvca公關組」→「TVCA知識庫」）**：先照下面「安裝程式本身有更新」拿新版，再打開安裝程式按「開始」，就會重新連上
-- **換 Google 帳號**：先在 Google 雲端硬碟登入新帳號，再打開安裝程式按「開始」
-- **公關組說安裝程式本身有更新**：在終端機（Mac）或 PowerShell（Windows）貼上這行，再打開安裝程式
+**要更新：在 VS Code 的 Claude 面板輸入「更新 TVCA 工具」。** Claude 會下載新版安裝程式、更新團隊 skills，知識庫資料夾換了位置也會重新連上，最後告訴你更新了什麼。中途問要不要執行指令時按同意。
+
+這些情況還是要打開安裝程式按「開始」：
+
+- **換 Google 帳號**：先在 Google 雲端硬碟登入新帳號
+- **要開始轉會議錄音**：多勾「會議錄音轉文字」
+- **Claude 說更新失敗，或 VS Code、Claude 打不開**
+- **2026-12-24 以前裝的（含知識庫還叫「tvca公關組」的）**：Claude 還不認得「更新 TVCA 工具」，先手動更新最後一次。在終端機（Mac）或 PowerShell（Windows）貼上這行，再打開安裝程式按「開始」
 
   Mac：
   ```
@@ -58,7 +67,7 @@ git clone https://github.com/d26426611/tvca-kb-installer.git ~/Desktop/TVCA-Setu
   之前把 App 拖到「應用程式」的，pull 完把 `TVCA-Setup/Mac` 裡的新 App 再拖過去取代一次。
   Windows：
   ```
-  cd "$env:USERPROFILE\Desktop\TVCA-Setup"; git pull
+  $d = "$([Environment]::GetFolderPath('Desktop'))\TVCA-Setup"; if (!(Test-Path $d)) { $d = "$env:USERPROFILE\Desktop\TVCA-Setup" }; cd $d; git pull
   ```
 
 卡住了：安裝視窗會寫「卡住了」和原因。按「打開紀錄檔」，把視窗和紀錄檔一起截圖傳給公關組。
